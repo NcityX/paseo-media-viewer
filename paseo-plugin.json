@@ -1,0 +1,9 @@
+{
+  "id": "paseo-media-viewer",
+  "name": "Media viewer",
+  "description": "Swipeable viewer and categorized gallery for chat photos, videos, documents, and links.",
+  "media": [],
+  "requirements": {
+    "paseo": ">=0.20.3"
+  }
+}
