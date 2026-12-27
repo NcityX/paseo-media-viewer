@@ -1,3 +1,7 @@
+import { IMAGE_CAP_BYTES, IMAGE_MIME } from "../shared/local-files";
+import { isTailscaleActive, type Settings } from "../shared/settings";
+import { publishMedia } from "./publish";
+import type { resolveMediaRpc } from "../shared/contracts";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import dns from "node:dns/promises";
 import { constants } from "node:fs";
@@ -11,18 +15,7 @@ import type { readDocumentRpc, readImageDataUrlRpc } from "../shared/contracts";
 import { resolveReadableFile, type ResolvedFile } from "./paths";
 
 const TEXT_CAP = 256 * 1024;
-const IMAGE_CAP = 10 * 1024 * 1024;
 const REMOTE_TIMEOUT_MS = 5000;
-
-const IMAGE_MIME: Record<string, string> = {
-  png: "image/png",
-  jpg: "image/jpeg",
-  jpeg: "image/jpeg",
-  webp: "image/webp",
-  gif: "image/gif",
-  avif: "image/avif",
-  bmp: "image/bmp",
-};
 
 const BINARY_MIME: Record<string, string> = {
   pdf: "application/pdf",
@@ -30,6 +23,13 @@ const BINARY_MIME: Record<string, string> = {
   xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
   ...IMAGE_MIME,
+  mp3: "audio/mpeg",
+  wav: "audio/wav",
+  m4a: "audio/mp4",
+  ogg: "audio/ogg",
+  flac: "audio/flac",
+  aac: "audio/aac",
+  opus: "audio/ogg",
   mp4: "video/mp4",
   mov: "video/quicktime",
   webm: "video/webm",
@@ -254,11 +254,11 @@ export async function readDocument({
 export async function readImageDataUrl({
   target, agentId,
 }: RpcInput<typeof readImageDataUrlRpc>, ctx: PluginHandlerContext): Promise<ImageResult> {
-  const file = await resolveReadableFile(target, agentId, ctx);
+  const file = await resolveReadableFile(target, agentId, ctx, { allowPrivateAttachments: true });
   if (!file.ok) return { ok: false, error: file.error };
   const mimeType = IMAGE_MIME[extOf(file.path)];
   if (!mimeType) return { ok: false, error: "Not an image file." };
-  if (file.size > IMAGE_CAP) return { ok: false, error: "The image is larger than 10 MB." };
+  if (file.size > IMAGE_CAP_BYTES) return { ok: false, error: "The image is larger than 20 MB." };
   try {
     const bytes = await readHead(file, file.size);
     return {
@@ -269,4 +269,26 @@ export async function readImageDataUrl({
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) };
   }
+}
+
+export async function resolveMedia(
+  { target, category, agentId }: RpcInput<typeof resolveMediaRpc>, settings: Settings, ctx: PluginHandlerContext,
+): Promise<RpcOutput<typeof resolveMediaRpc>> {
+  try {
+    const file = await resolveReadableFile(target, agentId, ctx, { allowPrivateAttachments: category === "image" });
+    if (!file.ok) return file;
+    const ext = extOf(file.path);
+    if (!BINARY_MIME[ext]?.startsWith(category + "/")) return { ok: false, error: "Unexpected media type." };
+    if (isTailscaleActive(settings) && !file.privateAttachment) {
+      try {
+        return { ok: true, mode: "url", url: await publishMedia(file.path, settings, file) };
+      } catch {
+        if (category !== "image") return { ok: false, error: "Media unavailable." };
+      }
+    }
+    if (category !== "image") return { ok: false, error: "Local playback unavailable." };
+    const image = await readImageDataUrl({ target, agentId }, ctx);
+    return image.dataUrl ? { ok: true, mode: "data", dataUrl: image.dataUrl }
+      : { ok: false, error: image.error ?? "Image unavailable." };
+  } catch { return { ok: false, error: "Media unavailable." }; }
 }

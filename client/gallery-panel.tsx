@@ -1,3 +1,4 @@
+import { itemTitle, useMessages, rpcError } from "./i18n";
 import {
   type PluginWorkspacePanelProps,
   useAgent,
@@ -7,11 +8,12 @@ import { FlatList, Icon, Loading, ScrollView } from "@getpaseo/plugin/client/ui"
 import { useEffect, useMemo, useState } from "react";
 import { type LayoutChangeEvent, Pressable, Text, View } from "react-native";
 import { z } from "zod";
-import { CATEGORY_LABEL, ITEM_LABEL, type GalleryItem, type MediaScope } from "../shared/contracts";
-import type { MediaCategory } from "../shared/extract";
+import { type GalleryItem, type MediaScope } from "../shared/contracts";
+import { CATEGORIES, type MediaCategory } from "../shared/extract";
 import { useMediaList } from "./data";
 import { MediaImage } from "./thumb";
 import {
+  FilterChip,
   ActionButton,
   CATEGORY_ICON,
   IconButton,
@@ -26,15 +28,14 @@ import { MediaViewer, type ViewerRequest } from "./viewer";
 export const GALLERY_PANEL_ID = "media-gallery";
 
 export const galleryParams = z.object({
-  scope: z.enum(["agent", "workspace"]).optional(),
+  scope: z.enum(["agent", "workspace", "shared"]).optional(),
   agentId: z.string().optional(),
-  category: z.enum(["all", "image", "video", "document", "link"]).optional(),
+  category: z.enum(["all", ...CATEGORIES]).optional(),
   selectedId: z.string().optional(),
 });
 type GalleryParams = z.infer<typeof galleryParams>;
 type Filter = NonNullable<GalleryParams["category"]>;
 
-const CATEGORIES: MediaCategory[] = ["image", "video", "document", "link"];
 const FILTERS: Filter[] = ["all", ...CATEGORIES];
 const GAP = 8;
 
@@ -85,7 +86,7 @@ function Segment({
       disabled={disabled}
       onPress={onPress}
       style={{
-        paddingHorizontal: 12,
+        paddingHorizontal: 8,
         minHeight: 32,
         justifyContent: "center",
         borderRadius: 8,
@@ -97,58 +98,10 @@ function Segment({
         style={{
           color: selected ? theme.colors.accentForeground : theme.colors.foreground,
           fontSize: fontSize(theme, "sm"),
-          fontWeight: selected ? "600" : "400",
+          fontWeight: "600",
         }}
       >
         {label}
-      </Text>
-    </Pressable>
-  );
-}
-
-function FilterChip({
-  theme,
-  label,
-  count,
-  icon,
-  selected,
-  onPress,
-}: {
-  theme: Theme;
-  label: string;
-  count: number;
-  icon?: string;
-  selected: boolean;
-  onPress(): void;
-}) {
-  const color = selected ? theme.colors.accentForeground : theme.colors.foreground;
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`${label} ${count}`}
-      accessibilityState={{ selected }}
-      onPress={onPress}
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 6,
-        paddingHorizontal: 12,
-        minHeight: 32,
-        borderRadius: 999,
-        borderWidth: 1,
-        borderColor: selected ? theme.colors.accent : theme.colors.border,
-        backgroundColor: selected ? theme.colors.accent : theme.colors.surface1,
-      }}
-    >
-      {icon ? <Icon name={icon} size={14} color={color} /> : null}
-      <Text style={{ color, fontSize: fontSize(theme, "sm"), fontWeight: "600" }}>{label}</Text>
-      <Text
-        style={{
-          color: selected ? theme.colors.accentForeground : theme.colors.foregroundMuted,
-          fontSize: fontSize(theme, "sm"),
-        }}
-      >
-        {count}
       </Text>
     </Pressable>
   );
@@ -165,10 +118,11 @@ function Tile({
   size: number;
   onPress(): void;
 }) {
+  const t = useMessages();
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${ITEM_LABEL[item.category]} ${item.title}`}
+      accessibilityLabel={`${t(item.category)} ${itemTitle(item, t)}`}
       onPress={onPress}
       style={{
         width: size,
@@ -221,7 +175,7 @@ function Tile({
           paddingVertical: 6,
         }}
       >
-        {item.title}
+        {itemTitle(item, t)}
       </Text>
     </Pressable>
   );
@@ -238,6 +192,7 @@ function Card({
   showAgent: boolean;
   onPress(): void;
 }) {
+  const t = useMessages();
   const origin = item.category === "link" ? item.host : item.fileName || item.host;
   const meta = [showAgent ? item.agentTitle : "", formatTime(item.timestamp)]
     .filter(Boolean)
@@ -245,7 +200,7 @@ function Card({
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${ITEM_LABEL[item.category]} ${item.title}`}
+      accessibilityLabel={`${t(item.category)} ${itemTitle(item, t)}`}
       onPress={onPress}
       style={{
         flexDirection: "row",
@@ -263,7 +218,7 @@ function Card({
           numberOfLines={2}
           style={{ color: theme.colors.foreground, fontSize: fontSize(theme, "base"), fontWeight: "600" }}
         >
-          {item.title}
+          {itemTitle(item, t)}
         </Text>
         {origin && origin !== item.title ? (
           <Text
@@ -323,8 +278,21 @@ export function GalleryPanel({
   const focusedAgentId = useFocusedAgentId(workspaceId);
   const agentId = focusedAgentId ?? params.agentId;
   const agentTitle = useAgent(agentId ?? "", (agent) => agent.title);
+  return <Gallery {...{ theme, layout, workspaceId, agentId, agentTitle, params, revision }} />;
+}
+
+export function Gallery({ theme, layout, workspaceId, agentId, agentTitle, params, revision }: {
+  theme: Theme;
+  layout: Layout;
+  workspaceId?: string;
+  agentId?: string;
+  agentTitle?: string | null;
+  params: GalleryParams;
+  revision?: PluginWorkspacePanelProps<GalleryParams>["revision"];
+}) {
+  const t = useMessages();
   const [wantedScope, setWantedScope] = useState<MediaScope>(params.scope ?? "agent");
-  const [filter, setFilter] = useState<Filter>(params.category ?? "all");
+  const [wantedFilter, setFilter] = useState<Filter>(params.category ?? "all");
   const [pendingId, setPendingId] = useState<string | null>(params.selectedId ?? null);
   const [viewer, setViewer] = useState<ViewerRequest | null>(null);
   const [width, setWidth] = useState(0);
@@ -338,18 +306,19 @@ export function GalleryPanel({
   }, [revision]);
 
   const scope: MediaScope = wantedScope === "agent" && !agentId ? "workspace" : wantedScope;
+  const filter = scope === "shared" && wantedFilter === "link" ? "all" : wantedFilter;
   const list = useMediaList({ scope, agentId, workspaceId });
   const items = useMemo(() => list.data?.items ?? [], [list.data]);
 
   const counts = useMemo(() => {
-    const out: Record<Filter, number> = { all: items.length, image: 0, video: 0, document: 0, link: 0 };
+    const out: Record<Filter, number> = { all: items.length, image: 0, video: 0, audio: 0, document: 0, link: 0 };
     for (const item of items) out[item.category] += 1;
     return out;
   }, [items]);
 
   const pad = layout.compact ? 12 : 16;
   const inner = Math.max(0, width - pad * 2);
-  const columns = inner >= 520 ? 3 : 2;
+  const columns = Math.max(1, Math.min(8, Math.floor((inner + GAP) / 138)));
   const tile = inner > 0 ? Math.floor((inner - GAP * (columns - 1)) / columns) : 0;
   const rows = useMemo(() => buildRows(items, filter, columns), [items, filter, columns]);
 
@@ -376,43 +345,54 @@ export function GalleryPanel({
     setWidth((previous) => (previous === next ? previous : next));
   };
 
-  const failure = list.isError ? String(list.error) : list.data?.error;
+  const failure = list.isError || list.data?.error ? rpcError(t, list.data?.error, "loadFailed") : undefined;
   const subtitle =
-    scope === "agent"
-      ? agentTitle || "This chat"
-      : `${list.data?.agentCount ?? 0} ${(list.data?.agentCount ?? 0) === 1 ? "agent" : "agents"}`;
+    scope === "shared" ? t("shared") : scope === "agent"
+      ? agentTitle || t("agent")
+      : t("agents", { total: list.data?.agentCount ?? 0 });
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.colors.surface0 }} onLayout={onLayout}>
       <View style={{ paddingHorizontal: pad, paddingTop: pad, gap: 10 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <View
-            style={{
-              flexDirection: "row",
-              padding: 2,
-              borderRadius: 10,
-              backgroundColor: theme.colors.surface2,
-            }}
-          >
-            <Segment
-              theme={theme}
-              label="This chat"
-              selected={scope === "agent"}
-              disabled={!agentId}
-              onPress={() => setWantedScope("agent")}
-            />
-            <Segment
-              theme={theme}
-              label="Whole workspace"
-              selected={scope === "workspace"}
-              onPress={() => setWantedScope("workspace")}
-            />
-          </View>
-          <View style={{ flex: 1 }} />
+          {workspaceId ? (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexShrink: 1 }}
+              contentContainerStyle={{
+                flexDirection: "row",
+                padding: 2,
+                borderRadius: 10,
+                backgroundColor: theme.colors.surface2,
+              }}
+            >
+              <Segment
+                theme={theme}
+                label={t("agent")}
+                selected={scope === "agent"}
+                disabled={!agentId}
+                onPress={() => setWantedScope("agent")}
+              />
+              <Segment
+                theme={theme}
+                label={t("workspace")}
+                selected={scope === "workspace"}
+                onPress={() => setWantedScope("workspace")}
+              />
+              <Segment
+                theme={theme}
+                label={t("shared")}
+                selected={scope === "shared"}
+                onPress={() => setWantedScope("shared")}
+              />
+            </ScrollView>
+          ) : (
+            <Text style={{ flex: 1, color: theme.colors.foreground, fontSize: fontSize(theme, "lg"), fontWeight: "600" }}>
+              {t("gallery")}
+            </Text>
+          )}
           <IconButton
             theme={theme}
             icon="RefreshCw"
-            label="Refresh"
+            label={t("refresh")}
             disabled={list.isFetching}
             onPress={() => void list.refetch()}
           />
@@ -422,7 +402,7 @@ export function GalleryPanel({
           style={{ color: theme.colors.foregroundMuted, fontSize: fontSize(theme, "sm") }}
         >
           {subtitle}
-          {list.data?.truncated ? " · Some older history skipped" : ""}
+          {list.data?.truncated ? (scope === "shared" ? t("recent") : t("partial")) : ""}
         </Text>
       </View>
 
@@ -432,11 +412,11 @@ export function GalleryPanel({
         style={{ flexGrow: 0 }}
         contentContainerStyle={{ gap: 8, paddingHorizontal: pad, paddingVertical: 10 }}
       >
-        {FILTERS.map((value) => (
+        {FILTERS.filter(value => scope !== "shared" || value !== "link").map((value) => (
           <FilterChip
             key={value}
             theme={theme}
-            label={value === "all" ? "All" : CATEGORY_LABEL[value]}
+            label={value === "all" ? t("all") : t(value)}
             icon={value === "all" ? undefined : CATEGORY_ICON[value]}
             count={counts[value]}
             selected={filter === value}
@@ -449,15 +429,15 @@ export function GalleryPanel({
         {list.isPending ? (
           <Loading />
         ) : failure && items.length === 0 ? (
-          <Notice theme={theme} icon="TriangleAlert" title="Couldn't load media" detail={failure}>
-            <ActionButton theme={theme} icon="RefreshCw" label="Try again" onPress={() => void list.refetch()} />
+          <Notice theme={theme} icon="TriangleAlert" title={t("loadFailed")} detail={failure}>
+            <ActionButton theme={theme} icon="RefreshCw" label={t("retry")} onPress={() => void list.refetch()} />
           </Notice>
         ) : rows.length === 0 ? (
           <Notice
             theme={theme}
             icon="Images"
-            title="No media yet"
-            detail="Photos, videos, documents and links shared in chat will appear here."
+            title={t("empty")}
+            detail={scope === "shared" ? t("emptyShared") : t("emptyChat")}
           />
         ) : (
           <FlatList
@@ -472,7 +452,7 @@ export function GalleryPanel({
                 theme={theme}
                 layout={layout}
                 tile={tile}
-                showAgent={scope === "workspace"}
+                showAgent={scope !== "agent"}
                 onOpen={openViewer}
               />
             )}
@@ -501,6 +481,7 @@ function GalleryRow({
   showAgent: boolean;
   onOpen(item: GalleryItem): void;
 }) {
+  const t = useMessages();
   if (row.type === "header") {
     return (
       <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingTop: 8 }}>
@@ -508,7 +489,7 @@ function GalleryRow({
         <Text
           style={{ color: theme.colors.foreground, fontSize: fontSize(theme, "base"), fontWeight: "600" }}
         >
-          {CATEGORY_LABEL[row.category]}
+          {t(row.category)}
         </Text>
         <Text style={{ color: theme.colors.foregroundMuted, fontSize: fontSize(theme, "sm") }}>
           {row.count}

@@ -1,3 +1,4 @@
+import { itemTitle, useMessages, rpcError } from "./i18n";
 import { useWorkspaceLayout } from "@getpaseo/plugin/client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 // The viewer is a native full-screen modal, outside the app's bottom sheets and gesture root, so the
@@ -9,14 +10,15 @@ import {
   type NativeScrollEvent,
   type NativeSyntheticEvent,
   Platform,
+  ScrollView,
   Text,
   View,
 } from "react-native";
-import { CATEGORY_LABEL, type GalleryItem, type MediaScope } from "../shared/contracts";
-import type { MediaCategory } from "../shared/extract";
+import { type GalleryItem, type MediaScope } from "../shared/contracts";
+import { categoryGroups, viewerGroup, type MediaCategory } from "../shared/extract";
 import { useItemActions, useMediaList } from "./data";
 import { Slide, sender } from "./slides";
-import { Badge, CATEGORY_ICON, IconButton, type Layout, Notice, type Theme, fontSize } from "./ui";
+import { Badge, FilterChip, CATEGORY_ICON, IconButton, type Layout, Notice, type Theme, fontSize } from "./ui";
 import { bindWheelZoom, subscribeViewerKeys } from "./web";
 import type { ZoomApi } from "./zoom";
 
@@ -117,7 +119,8 @@ function ViewerBody({
   setImmersive,
   openInWorkspace,
 }: BodyProps & { openInWorkspace: OpenInWorkspace }) {
-  const { category, scope, agentId, workspaceId, seed } = request;
+  const t = useMessages();
+  const { scope, agentId, workspaceId, seed } = request;
   const list = useMediaList({ scope, agentId, workspaceId });
   const [currentId, setCurrentId] = useState(request.selectedId);
   const [size, setSize] = useState({ width: 0, height: 0 });
@@ -142,12 +145,15 @@ function ViewerBody({
   );
   const { copy, openExternal } = useItemActions();
 
-  // The full list replaces the seed only when it holds the selected item, so the view never jumps.
-  const { items, source } = useMemo(() => {
-    const full = (list.data?.items ?? []).filter((item) => item.category === category);
-    if (full.some((item) => item.id === request.selectedId)) return { items: full, source: "full" };
-    return { items: seed.filter((item) => item.category === category), source: "seed" };
-  }, [list.data, seed, category, request.selectedId]);
+  // Newly posted media may be missing from a cached chat. Never reuse a shared
+  // seed after a settings change disables sharing or changes the host directory.
+  const full = list.data?.items;
+  const source = scope === "shared" || full?.some(item => item.id === request.selectedId)
+    ? "full" : "seed";
+  const groups = useMemo(() => categoryGroups(source === "full" ? full ?? [] : seed), [source, full, seed]);
+  const group = viewerGroup(groups, currentId, request.category);
+  const category = group?.category ?? request.category;
+  const items = group?.items ?? [];
 
   const index = Math.max(
     0,
@@ -156,7 +162,7 @@ function ViewerBody({
   const current = items[index];
   const width = size.width;
   // Remounting the pager on a new width or item set keeps the page offsets exact.
-  const pagerKey = `${source}:${width}:${items.length}`;
+  const pagerKey = `${source}:${category}:${width}:${items.length}`;
 
   // A cached list that lacks a just-arrived item is refreshed once.
   useEffect(() => {
@@ -272,9 +278,9 @@ function ViewerBody({
     },
     [openInWorkspace, openExternal, onClose],
   );
-  const openLabel = current?.local && workspaceId ? "Open in Files" : "Open externally";
+  const openLabel = current?.local && workspaceId ? t("openTab") : t("external");
 
-  const visual = category === "image" || category === "video";
+  const visual = category === "image" || category === "video" || category === "audio";
   const canvas = immersive && visual ? IMMERSIVE_CANVAS : theme.colors.surface0;
   const safe = safePadding(layout);
   const zoomed = zoomScale > 1.02;
@@ -296,13 +302,13 @@ function ViewerBody({
           onZoomLock={setLocked}
           onZoomScale={setZoomScale}
           onSingleTap={toggleImmersive}
-          openLabel={item.local && workspaceId ? "Open in Files" : "Open externally"}
+          openLabel={item.local && workspaceId ? t("openTab") : t("external")}
           onOpen={open}
           onCopy={(target) => void copyItem(target)}
         />
       </View>
     ),
-    [width, size.height, theme, layout, index, immersive, canvas, workspaceId, open, copyItem, toggleImmersive],
+    [t, width, size.height, theme, layout, index, immersive, canvas, workspaceId, open, copyItem, toggleImmersive],
   );
 
   const small = fontSize(theme, "sm");
@@ -320,22 +326,22 @@ function ViewerBody({
     <View style={{ flex: 1, minHeight: 0, backgroundColor: canvas }}>
       {immersive ? null : (
         <View style={[bar, { borderBottomWidth: 1, paddingTop: 8 + safe.top }]}>
-          {layout.compact ? null : (
-            <Badge theme={theme} label={CATEGORY_LABEL[category]} icon={CATEGORY_ICON[category]} />
+          {layout.compact || groups.length > 1 ? null : (
+            <Badge theme={theme} label={t(category)} icon={CATEGORY_ICON[category]} />
           )}
           <Text style={{ color: theme.colors.foreground, fontSize: small, fontWeight: "600" }}>
             {items.length === 0 ? "0 / 0" : `${index + 1} / ${items.length}`}
           </Text>
           {scope === "workspace" && !layout.compact ? (
-            <Badge theme={theme} label="Whole workspace" />
+            <Badge theme={theme} label={t("wholeWorkspace")} />
           ) : null}
           <View style={{ flex: 1 }} />
           {current && category === "image" ? (
             <IconButton
               theme={theme}
               icon={zoomed ? "ZoomOut" : "ZoomIn"}
-              label={zoomed ? "Fit to screen" : "Zoom in"}
-              caption={zoomed || !layout.compact ? `${Math.round(zoomScale * 100)}%` : undefined}
+              label={zoomed ? t("fit") : t("zoom")}
+              caption={!layout.compact ? `${Math.round(zoomScale * 100)}%` : undefined}
               onPress={() => zoomApi.current?.toggle()}
             />
           ) : null}
@@ -344,16 +350,34 @@ function ViewerBody({
               <IconButton
                 theme={theme}
                 icon={copied ? "Check" : "Copy"}
-                label={copied ? "Copied" : current.local ? "Copy path" : "Copy link"}
+                label={copied ? t("copied") : current.local ? t("copyPath") : t("copyLink")}
                 onPress={() => void copyItem(current)}
               />
               <IconButton theme={theme} icon="ExternalLink" label={openLabel} onPress={() => open(current)} />
             </>
           ) : null}
-          <IconButton theme={theme} icon="Maximize2" label="Full screen" onPress={toggleImmersive} />
-          <IconButton theme={theme} icon="X" label="Close" onPress={onClose} />
+          <IconButton theme={theme} icon="Maximize2" label={t("fullscreen")} onPress={toggleImmersive} />
+          <IconButton theme={theme} icon="X" label={t("close")} onPress={onClose} />
         </View>
       )}
+
+      {!immersive && groups.length > 1 ? (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }}
+          contentContainerStyle={{ gap: 8, paddingHorizontal: 12, paddingVertical: 8 }}>
+          {groups.map(group => (
+            <FilterChip
+              key={group.category}
+              theme={theme}
+              label={t(group.category)}
+              count={group.items.length}
+              selected={group.category === category}
+              onPress={() => {
+                if (group.category !== category) setCurrentId(group.items[0].id);
+              }}
+            />
+          ))}
+        </ScrollView>
+      ) : null}
 
       <View
         style={{
@@ -369,7 +393,7 @@ function ViewerBody({
             <Notice
               theme={theme}
               icon={CATEGORY_ICON[category]}
-              title={list.isPending ? "Loading…" : "Nothing to show"}
+              title={list.isPending ? t("loading") : list.isError || list.data?.error ? rpcError(t, list.data?.error, "loadFailed") : t("nothing")}
             />
           ) : width > 0 ? (
             <FlatList
@@ -409,8 +433,8 @@ function ViewerBody({
               opacity: 0.85,
             }}
           >
-            <IconButton theme={theme} icon="Minimize2" label="Exit full screen" onPress={toggleImmersive} />
-            <IconButton theme={theme} icon="X" label="Close" onPress={onClose} />
+            <IconButton theme={theme} icon="Minimize2" label={t("exitFullscreen")} onPress={toggleImmersive} />
+            <IconButton theme={theme} icon="X" label={t("close")} onPress={onClose} />
           </View>
         ) : null}
       </View>
@@ -420,7 +444,7 @@ function ViewerBody({
           <IconButton
             theme={theme}
             icon="ChevronLeft"
-            label="Previous"
+            label={t("previous")}
             showLabel={!layout.compact}
             disabled={index <= 0}
             onPress={() => step(-1)}
@@ -437,13 +461,13 @@ function ViewerBody({
                     textAlign: "center",
                   }}
                 >
-                  {current.title}
+                  {itemTitle(current, t)}
                 </Text>
                 <Text
                   numberOfLines={1}
                   style={{ color: theme.colors.foregroundMuted, fontSize: small, textAlign: "center" }}
                 >
-                  {sender(current)}
+                  {sender(current, t)}
                 </Text>
                 {category !== "link" && current.context && current.context !== current.title ? (
                   <Text
@@ -459,7 +483,7 @@ function ViewerBody({
           <IconButton
             theme={theme}
             icon="ChevronRight"
-            label="Next"
+            label={t("next")}
             showLabel={!layout.compact}
             disabled={index >= items.length - 1}
             onPress={() => step(1)}

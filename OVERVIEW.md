@@ -1,25 +1,9 @@
-# Media viewer
+# Media viewer 0.2.0
 
-Media viewer turns the photos, videos, documents and links in an agent chat into things you can browse.
+Open **Media gallery** with the **Media** composer pill, `/gallery` or the Command Center. Choose **Current chat** or **Workspace**, then filter photos, videos, audio, documents and links. Tap a chat card or a gallery item to open the viewer. Swipe or use arrow keys, switch categories, zoom photos and play supported HTTPS media. Text previews show up to 256 KiB.
 
-Tap a photo or video in a chat, or a chip under a message, and a viewer opens at that item. Swipe left and right on a phone, or use the Prev and Next buttons or the Left and Right arrow keys on desktop, to move through every item of the same kind in that chat, oldest to newest.
+Local previews require a matching chat reference and a regular file inside the agent’s working directory. Supported private uploads and offloaded photos can also appear as image previews. Data URLs are limited to 20 MiB. Remote text previews require public HTTPS addresses.
 
-The viewer covers the whole screen. Pinch a photo to zoom up to 5x, drag to move it, and double-tap to switch between fitted and 2.5x; on desktop use the mouse wheel, a trackpad pinch, or the `+`, `-` and `0` keys. The full-screen button, or a single tap on a photo, hides the bars so the media has the whole screen. Escape or the Android back button leaves that view first, then closes the viewer.
+**Tailscale sharing is off by default.** On trusted hosts, configure **Media sharing** to play eligible local audio and video and browse the newest 500 shared files from the sidebar. Opening previews, including thumbnails, can copy files into the served folder. Private attachments are excluded. Disabling sharing leaves existing copies in place.
 
-The gallery panel, "Media gallery", collects everything into four groups: Photos, Videos, Documents and Links. Switch between the current chat and the whole workspace. Open it from the Explorer, with `/gallery`, from the Command Center ("Open media gallery"), or from the Media pill above the composer.
-
-## How it works
-
-Completed assistant and user messages that contain a link or image are drawn by the plugin: photos and videos on their own line become cards, and other items become chips under the message. Messages that are still streaming, plain text messages, and user messages with uploaded images keep Paseo's own rendering.
-
-The daemon side reads agent timelines to build the gallery, reads local image files so the app can show them, and reads up to 256 KB of a local or https text document for preview.
-
-## Limits
-
-- Requires Paseo 0.20.3 or later on the daemon and the app.
-- Videos play inline only from https URLs, in an isolated frame. Local video files show an open button instead.
-- PDF, Office and other binary documents show a details card with open and copy actions, not a preview.
-- Local images are capped at 10 MB. Files that look like credentials (`.env`, `.ssh`, key files) are never read.
-- Links inside code blocks and inline code are ignored.
-- The workspace scope skips archived and background agents and reads at most the 60 newest agents.
-- Interface text is English.
+See the [sharing guide](docs/tailscale-and-hooks.md) for setup, retention, optional safe-media tools and CLI guards. The interface follows Paseo’s language and defaults to English. Korean is also supported.

@@ -1,3 +1,6 @@
+import { messages, useMessages } from "./client/i18n";
+import { BrowserSidebarItem, MediaBrowserScreen } from "./client/browser-screen";
+import { MediaSettings } from "./client/settings";
 import type {
   PluginClientContext,
   PluginComposerPillItemProps,
@@ -6,7 +9,12 @@ import type {
 import { ComposerPill } from "@getpaseo/plugin/client/ui";
 import { GALLERY_PANEL_ID, GalleryPanel, galleryParams } from "./client/gallery-panel";
 import { MESSAGE_KIND, MESSAGE_VERSION, MediaMessage, messageSchema } from "./client/timeline";
-import { extractItems } from "./shared/extract";
+import {
+  extractItems,
+  messageMediaItems,
+  normalizeUploadedImages,
+  uploadedImageItems,
+} from "./shared/extract";
 
 function openGallery(
   workspaceLayout: PluginWorkspaceLayout,
@@ -26,11 +34,26 @@ function focusedAgentId(workspaceLayout: PluginWorkspaceLayout): string | undefi
 
 export default function contribute(client: PluginClientContext) {
   const cleanups: Array<() => void | Promise<void>> = [];
+  cleanups.push(
+    client.addScreen({ id: "media-browser", title: messages.message("gallery"), Component: MediaBrowserScreen }),
+    client.addSidebarHeaderItem({ id: "media-browser", title: messages.message("gallery"), Component: BrowserSidebarItem }),
+    client.addCommandCenterItem({
+      id: "open-shared-media-browser",
+      title: messages.message("openShared"),
+      icon: "Images",
+      context: "global",
+      keywords: ["공유함", "미디어", "Tailscale"],
+      onSelect({ openScreen }) {
+        openScreen({ screenId: "media-browser" });
+      },
+    }),
+  );
+  cleanups.push(client.addSettingsScreen({ id: "tailscale", title: messages.message("sharing"), icon: "Images", Component: MediaSettings }));
 
   cleanups.push(
     client.addWorkspacePanel({
       id: GALLERY_PANEL_ID,
-      title: "Media gallery",
+      title: messages.message("gallery"),
       icon: "Images",
       locations: ["explorer"],
       params: galleryParams,
@@ -64,16 +87,21 @@ export default function contribute(client: PluginClientContext) {
       query: { itemType: "user_message" },
       transform({ item, phase }) {
         if (phase !== "complete") return undefined;
-        // A message with uploaded images keeps the native row, which is the one that shows them.
-        if (item.images && item.images.length > 0) return undefined;
-        if (extractItems(item.text).length === 0) return undefined;
+        const images = normalizeUploadedImages(item.images);
+        // Keep the native row when an upload cannot be shown here, so no attachment disappears.
+        if (uploadedImageItems(images).length < images.length) return undefined;
+        if (messageMediaItems(item.text, images).length === 0) return undefined;
         return {
           items: [
             {
               type: "plugin",
               kind: MESSAGE_KIND,
               version: MESSAGE_VERSION,
-              data: { text: item.text, role: "user" },
+              data: {
+                text: item.text,
+                role: "user",
+                ...(images.length > 0 ? { images } : {}),
+              },
             },
           ],
         };
@@ -92,7 +120,7 @@ export default function contribute(client: PluginClientContext) {
   cleanups.push(
     client.addSlashCommand({
       name: "gallery",
-      description: "Open the photo, video, document and link gallery",
+      description: messages.message("description"),
       argumentHint: "",
       context: "workspace",
       onSubmit({ workspaceLayout }) {
@@ -105,9 +133,9 @@ export default function contribute(client: PluginClientContext) {
   cleanups.push(
     client.addCommandCenterItem({
       id: "open-media-gallery-agent",
-      title: "Open media gallery",
+      title: messages.message("openGallery"),
       icon: "Images",
-      keywords: ["media", "gallery", "photo", "video", "link", "document", "image"],
+      keywords: ["media", "gallery", "photo", "video", "link", "미디어", "사진", "영상", "모아보기"],
       context: "agent",
       onSelect({ workspaceLayout, agent }) {
         openGallery(workspaceLayout, { scope: "agent", agentId: agent.id });
@@ -117,9 +145,9 @@ export default function contribute(client: PluginClientContext) {
   cleanups.push(
     client.addCommandCenterItem({
       id: "open-media-gallery-workspace",
-      title: "Open media gallery (whole workspace)",
+      title: messages.message("openWorkspace"),
       icon: "Images",
-      keywords: ["media", "gallery", "workspace", "photo", "video"],
+      keywords: ["media", "gallery", "workspace", "미디어", "워크스페이스", "모아보기"],
       context: "workspace",
       onSelect({ workspaceLayout }) {
         openGallery(workspaceLayout, { scope: "workspace" });
@@ -128,18 +156,19 @@ export default function contribute(client: PluginClientContext) {
   );
 
   function GalleryPill({ workspaceId, agentId }: PluginComposerPillItemProps) {
+    const t = useMessages();
     if (!workspaceId || !agentId) return null;
     return (
       <ComposerPill
         icon="Images"
-        label="Media"
-        title="Media gallery"
+        label={t("media")}
+        title={t("gallery")}
         onPress={() => openGallery(client.workspaceLayout(workspaceId), { scope: "agent", agentId })}
       />
     );
   }
   cleanups.push(
-    client.addComposerPillItem({ id: "media-gallery", title: "Media gallery", Component: GalleryPill }),
+    client.addComposerPillItem({ id: "media-gallery", title: messages.message("gallery"), Component: GalleryPill }),
   );
 
   return async () => {

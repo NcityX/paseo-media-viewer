@@ -29,6 +29,7 @@ export const MONOSPACE = Platform.select({ ios: "Menlo", default: "monospace" })
 export const CATEGORY_ICON: Record<MediaCategory, string> = {
   image: "Image",
   video: "Film",
+  audio: "Music",
   document: "FileText",
   link: "Link",
 };
@@ -193,5 +194,53 @@ export function Notice({
       ) : null}
       {children}
     </View>
+  );
+}
+
+export function FilterChip({
+  theme,
+  label,
+  count,
+  icon,
+  selected,
+  onPress,
+}: {
+  theme: Theme;
+  label: string;
+  count: number;
+  icon?: string;
+  selected: boolean;
+  onPress(): void;
+}) {
+  const color = selected ? theme.colors.accentForeground : theme.colors.foreground;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${label} ${count}`}
+      accessibilityState={{ selected }}
+      onPress={onPress}
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 6,
+        paddingHorizontal: 12,
+        minHeight: 32,
+        borderRadius: 999,
+        borderWidth: 1,
+        borderColor: selected ? theme.colors.accent : theme.colors.border,
+        backgroundColor: selected ? theme.colors.accent : theme.colors.surface1,
+      }}
+    >
+      {icon ? <Icon name={icon} size={14} color={color} /> : null}
+      <Text style={{ color, fontSize: fontSize(theme, "sm"), fontWeight: "600" }}>{label}</Text>
+      <Text
+        style={{
+          color: selected ? theme.colors.accentForeground : theme.colors.foregroundMuted,
+          fontSize: fontSize(theme, "sm"),
+        }}
+      >
+        {count}
+      </Text>
+    </Pressable>
   );
 }

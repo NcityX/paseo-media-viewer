@@ -1,4 +1,5 @@
-import { openExternalUrl, useRpc } from "@getpaseo/plugin/client";
+import { useMessages, rpcError } from "./i18n";
+import { openExternalUrl, useRpc, useSettings } from "@getpaseo/plugin/client";
 import { copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useCallback } from "react";
@@ -7,9 +8,12 @@ import {
   type MediaScope,
   mediaListRpc,
   readDocumentRpc,
-  readImageDataUrlRpc,
+  resolveMediaRpc,
 } from "../shared/contracts";
+import { tailscaleSettings } from "../shared/settings";
 import type { MediaItem } from "../shared/extract";
+
+type ScopedItem = MediaItem & { agentId: string };
 
 const KEY = "paseo-media-viewer";
 
@@ -21,40 +25,53 @@ export function useMediaList(input: {
 }) {
   const list = useRpc(mediaListRpc);
   const { scope, agentId, workspaceId } = input;
-  const ready = scope === "agent" ? Boolean(agentId) : Boolean(workspaceId);
+  const settings = useSettings(tailscaleSettings);
+  const revision = settings.status === "ready" ? settings.revision : settings.status;
+  const ready = scope === "shared" ? settings.status !== "loading"
+    : scope === "agent" ? Boolean(agentId) : Boolean(workspaceId);
   return useQuery({
-    queryKey: [KEY, "list", scope, scope === "agent" ? agentId : workspaceId],
+    queryKey: [KEY, "list", scope, scope === "shared" ? revision : scope === "agent" ? agentId : workspaceId],
     queryFn: () => list({ scope, agentId, workspaceId }),
     enabled: ready && input.enabled !== false,
     staleTime: 15_000,
   });
 }
 
-/** The URI an Image can load: the URL itself, or a data URL read by the daemon for local files. */
-export function useImageUri(item: MediaItem & { agentId: string }, enabled: boolean) {
-  const read = useRpc(readImageDataUrlRpc);
+export function useImageUri(item: ScopedItem, enabled: boolean) {
+  return useMediaUri(item, enabled, "image");
+}
+
+/** Share local previews only after the host settings have loaded. */
+export function useMediaUri(item: ScopedItem, enabled: boolean, category: "image" | "video" | "audio") {
+  const t = useMessages();
+  const settings = useSettings(tailscaleSettings);
+  const read = useRpc(resolveMediaRpc);
   const query = useQuery({
-    queryKey: [KEY, "image", item.agentId, item.key],
-    queryFn: () => read({ target: item.target, agentId: item.agentId }),
-    enabled: enabled && item.local,
+    queryKey: [KEY, category, item.agentId, item.local ? item.target : item.key, settings.status === "ready" ? settings.revision : settings.status],
+    queryFn: () => read({ agentId: item.agentId, target: item.target, category }),
+    enabled: enabled && !!item.agentId && item.local && settings.status !== "loading",
     staleTime: 5 * 60_000,
     gcTime: 2 * 60_000,
   });
   if (!item.local) return { uri: item.target, loading: false, error: null as string | null };
   if (query.isPending) return { uri: null, loading: enabled, error: null };
-  if (query.isError) return { uri: null, loading: false, error: String(query.error) };
-  if (!query.data.ok || !query.data.dataUrl) {
-    return { uri: null, loading: false, error: query.data.error ?? "Could not read the image." };
+  if (query.isError) return { uri: null, loading: false, error: t("mediaFailed") };
+  if (!query.data.ok) {
+    return { uri: null, loading: false, error: rpcError(t, query.data.error, "mediaFailed") };
   }
-  return { uri: query.data.dataUrl, loading: false, error: null };
+  return {
+    uri: query.data.mode === "url" ? query.data.url : query.data.dataUrl,
+    loading: false,
+    error: null,
+  };
 }
 
-export function useDocumentPreview(item: MediaItem & { agentId: string }, enabled: boolean) {
+export function useDocumentPreview(item: ScopedItem, enabled: boolean) {
   const read = useRpc(readDocumentRpc);
   return useQuery({
-    queryKey: [KEY, "doc", item.agentId, item.key],
-    queryFn: () => read({ target: item.target, agentId: item.agentId }),
-    enabled,
+    queryKey: [KEY, "doc", item.agentId, item.target],
+    queryFn: () => read({ agentId: item.agentId || "shared", target: item.target }),
+    enabled: enabled && (!item.local || !!item.agentId),
     staleTime: 30_000,
     gcTime: 2 * 60_000,
   });
@@ -69,21 +86,22 @@ export function toGalleryItem(
 }
 
 export function useItemActions() {
+  const t = useMessages();
   const toast = useToast();
   const copy = useCallback(
     async (item: MediaItem) => {
       try {
         await copyText(item.target);
-        toast.show(item.local ? "Path copied" : "Link copied", {
+        toast.show(item.local ? t("pathCopied") : t("linkCopied"), {
           variant: "success",
         });
         return true;
       } catch {
-        toast.error("Couldn't copy");
+        toast.error(t("copyFailed"));
         return false;
       }
     },
-    [toast],
+    [toast, t],
   );
   const openExternal = useCallback(
     async (item: MediaItem) => {
@@ -91,10 +109,10 @@ export function useItemActions() {
       try {
         await openExternalUrl(url);
       } catch {
-        toast.error("Couldn't open");
+        toast.error(t("openFailed"));
       }
     },
-    [toast],
+    [toast, t],
   );
   return { copy, openExternal };
 }

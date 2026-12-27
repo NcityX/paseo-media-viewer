@@ -1,8 +1,8 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 
-export const categorySchema = z.enum(["image", "video", "document", "link"]);
-export const scopeSchema = z.enum(["agent", "workspace"]);
+export const categorySchema = z.enum(["image", "video", "audio", "document", "link"]);
+export const scopeSchema = z.enum(["agent", "workspace", "shared"]);
 
 export const mediaItemSchema = z.object({
   id: z.string(),
@@ -49,7 +49,7 @@ export const mediaListRpc = defineRpc({
 
 export const readDocumentRpc = defineRpc({
   name: "media.read-document",
-  input: z.object({ target: z.string(), agentId: z.string().min(1) }),
+  input: z.object({ agentId: z.string().min(1), target: z.string() }),
   output: z.object({
     ok: z.boolean(),
     kind: z.enum(["markdown", "text", "binary"]),
@@ -64,7 +64,7 @@ export const readDocumentRpc = defineRpc({
 
 export const readImageDataUrlRpc = defineRpc({
   name: "media.read-image-data-url",
-  input: z.object({ target: z.string(), agentId: z.string().min(1) }),
+  input: z.object({ agentId: z.string().min(1), target: z.string() }),
   output: z.object({
     ok: z.boolean(),
     dataUrl: z.string().optional(),
@@ -73,17 +73,12 @@ export const readImageDataUrlRpc = defineRpc({
   }),
 });
 
-export const CATEGORY_LABEL: Record<z.infer<typeof categorySchema>, string> = {
-  image: "Photos",
-  video: "Videos",
-  document: "Documents",
-  link: "Links",
-};
-
-/** Singular label for one item, e.g. in accessibility labels. */
-export const ITEM_LABEL: Record<z.infer<typeof categorySchema>, string> = {
-  image: "Photo",
-  video: "Video",
-  document: "Document",
-  link: "Link",
-};
+export const resolveMediaRpc = defineRpc({
+  name: "media.resolve",
+  input: z.object({ agentId: z.string().min(1), target: z.string(), category: z.enum(["image", "video", "audio"]) }),
+  output: z.union([
+    z.object({ ok: z.literal(true), mode: z.literal("url"), url: z.string() }),
+    z.object({ ok: z.literal(true), mode: z.literal("data"), dataUrl: z.string() }),
+    z.object({ ok: z.literal(false), error: z.string() }),
+  ]),
+});

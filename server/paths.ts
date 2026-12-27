@@ -4,41 +4,12 @@ import { lstat, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { stripLineAnchor } from "../shared/extract";
-
-const SENSITIVE_SEGMENTS = new Set([
-  ".ssh",
-  ".gnupg",
-  ".aws",
-  ".azure",
-  ".kube",
-  ".docker",
-  ".netrc",
-  ".npmrc",
-  ".pypirc",
-  ".git-credentials",
-  ".password-store",
-  "keychains",
-  "local-credential",
-  "credentials",
-  "credentials.json",
-  "secrets.yaml",
-  "secrets.yml",
-  "secrets.json",
-  "id_rsa",
-  "id_ed25519",
-  "id_ecdsa",
-  "id_dsa",
-]);
-
-const SENSITIVE_PATTERNS = [
-  /^\.env(\..*)?$/i,
-  /\.(pem|key|p12|pfx|keystore|jks)$/i,
-  /^id_(rsa|ed25519|ecdsa|dsa)/i,
-  /(^|[._-])(secrets?|credentials?|tokens?|accounts)([._-]|$)/i,
-];
+import { hasSensitiveSegment, IMAGE_CAP_BYTES, IMAGE_MIME } from "../shared/local-files";
+import { isPrivatePaseoPath } from "./publish";
+export { isPrivatePaseoPath };
 
 export type ResolvedFile =
-  | { ok: true; path: string; size: number; dev: number; ino: number }
+  | { ok: true; path: string; size: number; dev: number; ino: number; privateAttachment: boolean }
   | { ok: false; error: string };
 
 /** Turns a `file://` URL, `~/` path or absolute path into a local path, or null for anything else. */
@@ -67,13 +38,13 @@ export function localPathOf(target: string): string | null {
   return null;
 }
 
-export function isSensitivePath(filePath: string): boolean {
-  const segments = filePath.split(path.sep).filter(Boolean);
-  return segments.some((segment, index) => {
-    const lower = segment.toLowerCase();
-    if (lower === "gh" && segments[index - 1]?.toLowerCase() === ".config") return true;
-    return SENSITIVE_SEGMENTS.has(lower) || SENSITIVE_PATTERNS.some((re) => re.test(segment));
-  });
+export const isSensitivePath = hasSensitiveSegment;
+
+function attachmentRoots() {
+  const roots = ["uploads", "media-offload"].map(name => path.join(homedir(), ".paseo", name));
+  const custom = process.env.PASEO_AGY_MEDIA_OFFLOAD_DIR;
+  if (custom) roots.push(custom.startsWith("~/") ? path.join(homedir(), custom.slice(2)) : custom);
+  return roots.filter(root => path.isAbsolute(root) && path.resolve(root) !== path.parse(root).root);
 }
 
 // Share simultaneous thumbnail scans, without carrying grants across requests or clients.
@@ -100,6 +71,7 @@ function inside(root: string, file: string): boolean {
 
 export async function resolveReadableFile(
   target: string, agentId: string, ctx: PluginHandlerContext,
+  options: { allowPrivateAttachments?: boolean } = {},
 ): Promise<ResolvedFile> {
   const denied = { ok: false, error: "This file is unavailable for preview." } as const;
   const candidate = localPathOf(target);
@@ -109,16 +81,26 @@ export async function resolveReadableFile(
     if (!items.some(item => item.local && item.agentId === agentId && item.target === target)) {
       return denied;
     }
-    const agent = ctx.paseo.agents.ref(agentId);
-    if (!agent.cwd) await agent.refresh();
-    const root = agent.cwd;
-    if (!root || !path.isAbsolute(root) || !inside(root, candidate)) return denied;
-    const canonicalRoot = await realpath(root);
     const resolved = await realpath(candidate);
-    if (!inside(canonicalRoot, resolved) || isSensitivePath(resolved)) return denied;
+    if (isSensitivePath(resolved)) return denied;
+    const attachment = await isPrivatePaseoPath(candidate) || await isPrivatePaseoPath(resolved);
+    if (attachment) {
+      if (!options.allowPrivateAttachments || !IMAGE_MIME[path.extname(resolved).slice(1).toLowerCase()]) return denied;
+      const root = attachmentRoots().find(dir => inside(dir, candidate));
+      if (!root || !inside(await realpath(root), resolved)) return denied;
+    } else {
+      const agent = ctx.paseo.agents.ref(agentId);
+      if (!agent.cwd) await agent.refresh();
+      const root = agent.cwd;
+      if (!root || !path.isAbsolute(root) || !inside(root, candidate) ||
+          !inside(await realpath(root), resolved)) return denied;
+    }
     const info = await lstat(resolved);
     if (!info.isFile() || info.nlink !== 1 || await realpath(resolved) !== resolved) return denied;
-    return { ok: true, path: resolved, size: info.size, dev: info.dev, ino: info.ino };
+    if (attachment && info.size > IMAGE_CAP_BYTES) {
+      return { ok: false, error: "The image is larger than 20 MB." };
+    }
+    return { ok: true, path: resolved, size: info.size, dev: info.dev, ino: info.ino, privateAttachment: attachment };
   } catch {
     return denied;
   }

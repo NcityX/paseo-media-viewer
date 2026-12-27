@@ -1,7 +1,12 @@
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import type { GalleryItem, mediaListRpc } from "../shared/contracts";
-import { extractItems } from "../shared/extract";
+import { extractItems, messageMediaItems } from "../shared/extract";
+import { lstat, readdir, realpath } from "node:fs/promises";
+import { homedir } from "node:os";
+import path from "node:path";
+import { isPrivatePaseoPath, isSensitivePath } from "./paths";
+import { isTailscaleActive, normalizeBaseUrl, type Settings } from "../shared/settings";
 
 const PAGE_LIMIT = 200;
 const MAX_PAGES_PER_AGENT = 40;
@@ -39,7 +44,9 @@ async function scanAgent(paseo: Paseo, target: AgentTarget): Promise<AgentScan> 
       if (item.type !== "assistant_message" && item.type !== "user_message") continue;
       const role = item.type === "assistant_message" ? "assistant" : "user";
       const messageId = item.messageId ?? `${target.id}:${entry.seqStart}`;
-      for (const media of extractItems(item.text)) {
+      // Same items and order as the chat row, so the viewer can swap its seed for this list.
+      const images = item.type === "user_message" && "images" in item ? item.images : undefined;
+      for (const media of messageMediaItems(item.text, images)) {
         found.push({
           ...media,
           agentId: target.id,
@@ -122,11 +129,72 @@ export function mergeChronological(groups: GalleryItem[][]): GalleryItem[] {
   return out;
 }
 
+const SHARED_LIMIT = 500;
+
+function sizeLabel(bytes: number) {
+  if (bytes < 1024) return bytes + " B";
+  if (bytes < 1024 ** 2) return (bytes / 1024).toFixed(1) + " KB";
+  return (bytes / 1024 ** 2).toFixed(1) + " MB";
+}
+
+async function listShared(settings?: Settings): Promise<ListResult> {
+  const empty = { items: [], agentCount: 0, truncated: false };
+  if (!settings || !isTailscaleActive(settings)) {
+    return { ...empty, error: "Tailscale sharing is off. Enable it in settings." };
+  }
+  const base = normalizeBaseUrl(settings.baseUrl);
+  const raw = settings.publishDir;
+  const expanded = raw.startsWith("~/") ? path.join(homedir(), raw.slice(2)) : raw;
+  const root = path.resolve(expanded);
+  const unsafe = (name: string) => isSensitivePath(name) || /secret|credential|password|token|[\\\x00-\x1f]/i.test(name);
+  const invalid = { ...empty, error: "Check the shared folder settings and permissions." };
+  if (!path.isAbsolute(expanded) || /(^|\/)\.{1,2}(\/|$)/.test(raw) ||
+      root === "/" || root === homedir() || path.basename(root).toLowerCase() === ".paseo" ||
+      unsafe(root) || await isPrivatePaseoPath(root)) return invalid;
+
+  const items: GalleryItem[] = [];
+  async function scan(day: string) {
+    const dir = path.join(root, day);
+    if (!(await lstat(dir)).isDirectory() || await realpath(dir) !== dir ||
+        await isPrivatePaseoPath(dir)) return false;
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+      const name = entry.name;
+      if (name.startsWith(".") || unsafe(name)) continue;
+      if (!day && entry.isDirectory() && /^\d{8}$/.test(name)) {
+        await scan(name).catch(() => false);
+        continue;
+      }
+      if (!entry.isFile()) continue;
+      const file = path.join(dir, name);
+      const info = await lstat(file).catch(() => null);
+      if (!info?.isFile() || info.nlink !== 1 || await realpath(file).catch(() => null) !== file) continue;
+      const leaf = encodeURIComponent(name).replace(/\(/g, "%28").replace(/\)/g, "%29");
+      const url = [base, day, leaf].filter(Boolean).join("/");
+      const [item] = extractItems("<" + url + ">");
+      if (!item || item.category === "link" || item.target !== url) continue;
+      items.push({
+        ...item, title: name, context: sizeLabel(info.size), agentTitle: day,
+        agentId: "", messageId: item.id, timestamp: info.mtime.toISOString(), role: "assistant",
+      });
+    }
+    return true;
+  }
+  try {
+    if (!await scan("")) return invalid;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? empty : invalid;
+  }
+  items.sort((a, b) => a.timestamp.localeCompare(b.timestamp) || a.target.localeCompare(b.target));
+  return { items: items.slice(-SHARED_LIMIT), agentCount: 0, truncated: items.length > SHARED_LIMIT };
+}
+
 export async function listMedia(
   input: RpcInput<typeof mediaListRpc>,
   { paseo }: PluginHandlerContext,
+  readSettings?: () => Promise<Settings>,
 ): Promise<ListResult> {
   try {
+    if (input.scope === "shared") return await listShared(await readSettings?.());
     let targets: AgentTarget[];
     let truncated = false;
     if (input.scope === "agent") {

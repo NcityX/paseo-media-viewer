@@ -1,8 +1,8 @@
 {
   "name": "paseo-media-viewer",
   "private": true,
-  "version": "0.1.0",
-  "description": "Swipeable viewer and categorized gallery for chat photos, videos, documents, and links.",
+  "version": "0.2.0",
+  "description": "Browse chat photos, videos, audio, documents and links with optional Tailscale sharing.",
   "license": "MIT",
   "author": "NcityX",
   "repository": "https://github.com/NcityX/paseo-media-viewer",
@@ -18,14 +18,16 @@
     "server/",
     "shared/",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "docs/",
+    "hooks/"
   ],
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "tsx --test test/*.test.ts"
   },
   "devDependencies": {
-    "@getpaseo/plugin": "0.20.3",
+    "@getpaseo/plugin": "0.22.4",
     "@tanstack/react-query": "^5.90.11",
     "@types/node": "^22.20.8",
     "@types/react": "~19.2.0",
@@ -33,6 +35,6 @@
     "react-native": "0.81.5",
     "tsx": "^4.23.15",
     "typescript": "^5.9.3",
-    "zod": "^4.4.3"
+    "zod": "4.6.7"
   }
 }

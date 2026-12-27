@@ -1,3 +1,4 @@
+import { itemTitle, useMessages } from "./i18n";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useEffect, useState } from "react";
 import { ActivityIndicator, Image, type ImageStyle, type StyleProp, Text, View } from "react-native";
@@ -42,6 +43,7 @@ export function MediaImage({
   enabled?: boolean;
   compactFallback?: boolean;
 }) {
+  const t = useMessages();
   const { uri, loading, error } = useImageUri(item, enabled);
   const [failed, setFailed] = useState(false);
   useEffect(() => setFailed(false), [uri]);
@@ -49,7 +51,7 @@ export function MediaImage({
   if (uri && !failed) {
     return (
       <Image
-        accessibilityLabel={item.title}
+        accessibilityLabel={itemTitle(item, t)}
         source={{ uri }}
         style={style}
         resizeMode={resizeMode}
@@ -77,7 +79,7 @@ export function MediaImage({
                 textAlign: "center",
               }}
             >
-              {error ?? "Couldn't load photo"}
+              {error ?? t("imageFailed")}
             </Text>
           )}
         </>
